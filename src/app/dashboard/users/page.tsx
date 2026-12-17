@@ -1,65 +1,60 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { getAdminContext } from "@/lib/auth";
 import { createAdminClient, hasServiceRoleKey } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { UsersManager, type AuthUserRow } from "@/components/users-manager";
+import { hasRole, isAdminRole, type AdminRole } from "@/lib/roles";
+import { PageHeader } from "@/components/common/page-header";
+import { Notice } from "@/components/common/notice";
+import { UsersManager, type AccountRow } from "./users-manager";
 
+export const metadata: Metadata = { title: "账号与权限" };
 export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
+  const admin = await getAdminContext();
+  if (!hasRole(admin?.role, "admin")) redirect("/dashboard");
+
   const header = (
-    <div>
-      <h1 className="text-2xl font-bold text-slate-900">登录账号</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        管理可以登录后台的账号（Supabase Auth 用户）
-      </p>
-    </div>
+    <PageHeader title="账号与权限" description="谁能登录后台，以及各自能做什么。" />
   );
 
   if (!hasServiceRoleKey()) {
     return (
-      <div className="space-y-6">
+      <>
         {header}
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          <p className="font-semibold">尚未配置 service_role 密钥</p>
-          <p className="mt-1">
-            此功能需要在环境变量中新增{" "}
-            <code>SUPABASE_SERVICE_ROLE_KEY</code>
-            （service_role 私钥，切勿加 <code>NEXT_PUBLIC_</code> 前缀）。配置后重新部署即可使用。
-          </p>
-        </div>
-      </div>
+        <Notice tone="warning" title="尚未配置 service_role 密钥">
+          在服务端环境变量里加上 <code>SUPABASE_SERVICE_ROLE_KEY</code>（不要加 <code>NEXT_PUBLIC_</code> 前缀），重新部署后即可在这里管理账号。
+        </Notice>
+      </>
     );
   }
 
-  const admin = createAdminClient();
-  const { data, error } = await admin.auth.admin.listUsers({
-    page: 1,
-    perPage: 200,
-  });
-
   const supabase = await createClient();
-  const {
-    data: { user: current },
-  } = await supabase.auth.getUser();
+  const [{ data, error }, roles] = await Promise.all([
+    createAdminClient().auth.admin.listUsers({ page: 1, perPage: 500 }),
+    supabase.from("admin_users").select("user_id, role"),
+  ]);
 
-  const users: AuthUserRow[] = (data?.users ?? []).map((u) => ({
+  const roleById = new Map<string, AdminRole>();
+  for (const r of roles.data ?? []) if (isAdminRole(r.role)) roleById.set(String(r.user_id), r.role);
+
+  const accounts: AccountRow[] = (data?.users ?? []).map((u) => ({
     id: u.id,
-    email: u.email ?? null,
+    email: u.email ?? "(无邮箱)",
     created_at: u.created_at,
     last_sign_in_at: u.last_sign_in_at ?? null,
-    email_confirmed_at: u.email_confirmed_at ?? null,
+    role: admin?.rbacReady ? (roleById.get(u.id) ?? null) : "owner",
   }));
 
   return (
-    <div className="space-y-6">
+    <>
       {header}
-
-      {error ? (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          读取用户列表失败：{error.message}
-        </div>
+      {error ? <Notice tone="error" title="读取账号失败">{error.message}</Notice> : null}
+      {!admin?.rbacReady ? (
+        <Notice tone="warning" title="权限控制还没启用">执行 004_rbac.sql 后才能给每个账号分配角色。</Notice>
       ) : null}
-
-      <UsersManager users={users} currentUserId={current?.id} />
-    </div>
+      <UsersManager accounts={accounts} currentUserId={admin!.user.id} currentRole={admin!.role!} />
+    </>
   );
 }

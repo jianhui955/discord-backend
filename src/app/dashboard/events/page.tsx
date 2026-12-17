@@ -1,96 +1,58 @@
+import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
-import { EventsManager } from "@/components/events-manager";
+import { getChannels } from "@/lib/discord-data";
+import { getSettingString } from "@/lib/bot-settings-server";
 import {
   mapEventGuildRow,
   mapGuildEventRow,
-  type Channel,
   type EventGuild,
   type GameRole,
-  type GuildEvent,
-} from "@/lib/types";
+} from "@/lib/domain/events";
+import { PageHeader } from "@/components/common/page-header";
+import { LoadError } from "@/components/common/notice";
+import { EventsManager, PublishEventButton } from "./events-manager";
 
+export const metadata: Metadata = { title: "活动" };
 export const dynamic = "force-dynamic";
 
 export default async function EventsPage() {
   const supabase = await createClient();
+  const [events, guilds, roles, channels, createChannel, repostChannel] = await Promise.all([
+    supabase.from("event").select("*").order("created_at", { ascending: false }).limit(200),
+    supabase.from("event_guild").select("*").order("id", { ascending: false }),
+    supabase.from("game_role").select("id, name, role, icon, color").order("id"),
+    getChannels(),
+    getSettingString("create_event_channel_id"),
+    getSettingString("navigation_channel_id"),
+  ]);
 
-  const [eventsResult, guildsResult, channelsResult, rolesResult] =
-    await Promise.all([
-      supabase.from("event").select("*").order("created_at", { ascending: false }),
-      supabase.from("event_guild").select("*").order("id", { ascending: false }),
-      supabase
-        .from("channel")
-        .select("channel_name, channel_id, type")
-        .eq("type", "GuildText")
-        .order("channel_name", { ascending: true }),
-      supabase
-        .from("game_role")
-        .select("id, name, role, icon, color")
-        .order("name", { ascending: true }),
-    ]);
-
-  const guildsByEvent = new Map<string, EventGuild[]>();
-  for (const row of (guildsResult.data ?? []) as Record<string, unknown>[]) {
-    const guild = mapEventGuildRow(row);
-    const list = guildsByEvent.get(guild.event_id) ?? [];
-    list.push(guild);
-    guildsByEvent.set(guild.event_id, list);
+  const byEvent = new Map<string, EventGuild[]>();
+  for (const row of (guilds.data ?? []) as Record<string, unknown>[]) {
+    const g = mapEventGuildRow(row);
+    byEvent.set(g.event_id, [...(byEvent.get(g.event_id) ?? []), g]);
   }
-
-  const events: GuildEvent[] = (
-    (eventsResult.data ?? []) as Record<string, unknown>[]
-  ).map((row) => {
-    const mapped = mapGuildEventRow(row);
-    return {
-      ...mapped,
-      guilds: guildsByEvent.get(mapped.id) ?? [],
-    };
+  const list = ((events.data ?? []) as Record<string, unknown>[]).map((row) => {
+    const e = mapGuildEventRow(row);
+    return { ...e, guilds: byEvent.get(e.id) ?? [] };
   });
 
-  const channels = ((channelsResult.data ?? []) as Channel[]).map((c) => ({
-    channel_name: String(c.channel_name ?? ""),
-    channel_id: String(c.channel_id ?? "").trim(),
-    type: String(c.type ?? ""),
+  const gameRoles: GameRole[] = ((roles.data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: Number(r.id),
+    name: String(r.name ?? ""),
+    role: r.role != null ? String(r.role) : null,
+    icon: r.icon != null ? String(r.icon) : null,
+    color: r.color != null ? String(r.color) : null,
   }));
 
-  const gameRoles = ((rolesResult.data ?? []) as Record<string, unknown>[]).map(
-    (row) =>
-      ({
-        id: Number(row.id),
-        name: String(row.name ?? ""),
-        role: row.role != null ? String(row.role) : null,
-        icon: row.icon != null ? String(row.icon) : null,
-        color: row.color != null ? String(row.color) : null,
-      }) satisfies GameRole,
-  );
-
-  const error =
-    eventsResult.error ??
-    guildsResult.error ??
-    channelsResult.error ??
-    rolesResult.error;
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">活动</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          查看 <code>event</code> 标题与内容，关联场次来自{" "}
-          <code>event_guild</code>（event.id = event_guild.event_id）
-        </p>
-      </div>
-
-      {error ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          <p className="font-semibold">无法读取数据</p>
-          <p className="mt-1">
-            {error.message}。请确认已在 Supabase 中建好 <code>event</code>、{" "}
-            <code>event_guild</code> 表，并配置 RLS 策略。
-          </p>
-        </div>
-      ) : null}
-
-      <EventsManager events={events} channels={channels} gameRoles={gameRoles} />
-    </div>
+    <>
+      <PageHeader
+        title="活动"
+        description="活动由 bot 发到 Discord，成员点按钮按职业报名。这里可以发布新活动、重发、查看报名名单。"
+        actions={<PublishEventButton channels={channels} defaultChannelId={createChannel} />}
+      />
+      <LoadError error={events.error ?? guilds.error ?? roles.error} tables={["event", "event_guild", "game_role"]} />
+      <EventsManager events={list} channels={channels} gameRoles={gameRoles} repostChannelId={repostChannel} />
+    </>
   );
 }

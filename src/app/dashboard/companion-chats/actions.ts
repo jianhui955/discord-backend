@@ -1,171 +1,114 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { z } from "zod";
+import { dbError, defineAction, zBoolish, zId } from "@/lib/actions/safe-action";
 
-export type ActionState = { error?: string; success?: boolean };
+const PATHS = ["/dashboard/companion-chats", "/dashboard"];
 
-const REVALIDATE_PATH = "/dashboard/companion-chats";
-
-function parseEnabled(raw: FormDataEntryValue | null): boolean {
-  const v = String(raw ?? "").trim();
-  return v === "true" || v === "1";
+function expiryFrom(startIso: string, minutes: number) {
+  return new Date(new Date(startIso).getTime() + minutes * 60_000).toISOString();
 }
 
-function parseReplyRate(raw: FormDataEntryValue | null): {
-  value?: number;
-  error?: string;
-} {
-  const text = String(raw ?? "").trim();
-  if (!text) return { error: "回复频率不能为空。" };
-  const n = Number(text);
-  if (!Number.isFinite(n)) return { error: "回复频率必须是数字。" };
-  if (n < 0 || n > 100) return { error: "回复频率需在 0–100 之间。" };
-  return { value: n };
-}
+/**
+ * 打开开关时记下 enabled_at，expires_at = enabled_at + duration_minutes。
+ * 从关→开会重新计时；本来就开着时改持续时间，按原来的开始时间重算到期时间。
+ * 到期后 bot 自己把开关关掉。
+ */
+export const upsertCompanionChat = defineAction(
+  {
+    schema: z.object({
+      id: z.string().trim().default(""),
+      channel_id: z.string().trim().min(1, "请选择频道"),
+      prompt: z.string().trim().min(1, "提示词不能为空").max(6000, "最多 6000 字"),
+      enabled: zBoolish.default(false),
+      reply_rate: z.coerce.number({ message: "回复频率必须是数字" }).min(0, "最小 0").max(100, "最大 100"),
+      duration_minutes: z.coerce
+        .number({ message: "持续时间必须是数字" })
+        .int("持续时间必须是整数分钟")
+        .min(1, "至少 1 分钟")
+        .max(60 * 24 * 30, "不能超过 30 天"),
+    }),
+    audit: (i) => ({ action: i.id ? "companion.update" : "companion.create", target: i.channel_id }),
+    revalidate: PATHS,
+  },
+  async (input, { supabase }) => {
+    let prevEnabled = false;
+    let prevEnabledAt: string | null = null;
 
-function parseDurationMinutes(raw: FormDataEntryValue | null): {
-  value?: number;
-  error?: string;
-} {
-  const text = String(raw ?? "").trim();
-  if (!text) return { error: "持续时间不能为空。" };
-  const n = Number(text);
-  if (!Number.isFinite(n) || !Number.isInteger(n)) {
-    return { error: "持续时间必须是整数分钟。" };
-  }
-  if (n < 1) return { error: "持续时间至少 1 分钟。" };
-  if (n > 60 * 24 * 30) return { error: "持续时间不能超过 30 天。" };
-  return { value: n };
-}
+    if (input.id) {
+      const { data, error } = await supabase
+        .from("companion_chats")
+        .select("enabled, enabled_at")
+        .eq("id", input.id)
+        .maybeSingle();
+      if (error) return dbError(error);
+      if (!data) return { ok: false, error: "找不到这条陪聊设置。" };
+      prevEnabled = Boolean(data.enabled);
+      prevEnabledAt = data.enabled_at ? String(data.enabled_at) : null;
+    }
 
-function expiryFrom(enabledAtIso: string, durationMinutes: number): string {
-  const start = new Date(enabledAtIso).getTime();
-  return new Date(start + durationMinutes * 60 * 1000).toISOString();
-}
+    let enabled_at: string | null = null;
+    let expires_at: string | null = null;
+    if (input.enabled) {
+      enabled_at = prevEnabled && prevEnabledAt ? prevEnabledAt : new Date().toISOString();
+      expires_at = expiryFrom(enabled_at, input.duration_minutes);
+    }
 
-export async function upsertCompanionChat(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const id = String(formData.get("id") ?? "").trim();
-  const channelId = String(formData.get("channel_id") ?? "").trim();
-  const prompt = String(formData.get("prompt") ?? "").trim();
-  const enabled = parseEnabled(formData.get("enabled"));
-  const rate = parseReplyRate(formData.get("reply_rate"));
-  const duration = parseDurationMinutes(formData.get("duration_minutes"));
+    const payload = {
+      channel_id: input.channel_id,
+      prompt: input.prompt,
+      enabled: input.enabled,
+      reply_rate: input.reply_rate,
+      duration_minutes: input.duration_minutes,
+      enabled_at,
+      expires_at,
+    };
+    const { error } = input.id
+      ? await supabase.from("companion_chats").update(payload).eq("id", input.id)
+      : await supabase.from("companion_chats").insert(payload);
+    if (error) {
+      if (error.code === "23505") return { ok: false, error: "这个频道已经有陪聊设置了，每个频道只能一条。" };
+      return dbError(error);
+    }
+    return { ok: true, message: input.id ? "已保存" : "已添加" };
+  },
+);
 
-  if (!channelId) return { error: "请选择一个频道。" };
-  if (!prompt) return { error: "Bot 提示词不能为空。" };
-  if (rate.error || rate.value === undefined) return { error: rate.error };
-  if (duration.error || duration.value === undefined) {
-    return { error: duration.error };
-  }
-
-  const supabase = await createClient();
-
-  let previousEnabled = false;
-  let previousEnabledAt: string | null = null;
-
-  if (id) {
-    const { data: existing, error: fetchError } = await supabase
+export const toggleCompanionChat = defineAction(
+  {
+    schema: z.object({ id: zId, enabled: z.boolean() }),
+    audit: (i) => ({ action: "companion.toggle", target: i.id, detail: { enabled: i.enabled } }),
+    revalidate: PATHS,
+  },
+  async ({ id, enabled }, { supabase }) => {
+    const { data, error: readError } = await supabase
       .from("companion_chats")
-      .select("enabled, enabled_at, channel_id")
+      .select("duration_minutes")
       .eq("id", id)
       .maybeSingle();
+    if (readError) return dbError(readError);
+    if (!data) return { ok: false, error: "找不到这条陪聊设置。" };
 
-    if (fetchError) return { error: fetchError.message };
-    if (!existing) return { error: "找不到这条陪聊设置。" };
+    const now = new Date().toISOString();
+    const minutes = Number(data.duration_minutes) || 60;
+    const patch = enabled
+      ? { enabled: true, enabled_at: now, expires_at: expiryFrom(now, minutes) }
+      : { enabled: false, enabled_at: null, expires_at: null };
+    const { error } = await supabase.from("companion_chats").update(patch).eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: enabled ? `已开启，${minutes} 分钟后自动关闭` : "已关闭" };
+  },
+);
 
-    previousEnabled = Boolean(existing.enabled);
-    previousEnabledAt =
-      existing.enabled_at != null ? String(existing.enabled_at) : null;
-  } else {
-    const { data: duplicate, error: dupError } = await supabase
-      .from("companion_chats")
-      .select("id")
-      .eq("channel_id", channelId)
-      .maybeSingle();
-
-    if (dupError) return { error: dupError.message };
-    if (duplicate) return { error: "这个频道已经有陪聊设置，每个频道只能一条。" };
-  }
-
-  let enabledAt: string | null = null;
-  let expiresAt: string | null = null;
-
-  if (enabled) {
-    const startAt =
-      !previousEnabled || !previousEnabledAt
-        ? new Date().toISOString()
-        : previousEnabledAt;
-    enabledAt = startAt;
-    expiresAt = expiryFrom(startAt, duration.value);
-  }
-
-  const payload = {
-    channel_id: channelId,
-    prompt,
-    enabled,
-    reply_rate: rate.value,
-    duration_minutes: duration.value,
-    enabled_at: enabledAt,
-    expires_at: expiresAt,
-  };
-
-  const { error } = id
-    ? await supabase.from("companion_chats").update(payload).eq("id", id)
-    : await supabase.from("companion_chats").insert(payload);
-
-  if (error) {
-    if (error.code === "23505") {
-      return { error: "这个频道已经有陪聊设置，每个频道只能一条。" };
-    }
-    return { error: error.message };
-  }
-
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function toggleCompanionChat(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "").trim();
-  const nextEnabled = parseEnabled(formData.get("enabled"));
-  if (!id) return;
-
-  const supabase = await createClient();
-  const { data: existing } = await supabase
-    .from("companion_chats")
-    .select("duration_minutes")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (!existing) return;
-
-  const durationMinutes = Number(existing.duration_minutes) || 60;
-  const now = new Date().toISOString();
-
-  const payload = nextEnabled
-    ? {
-        enabled: true,
-        enabled_at: now,
-        expires_at: expiryFrom(now, durationMinutes),
-      }
-    : {
-        enabled: false,
-        enabled_at: null,
-        expires_at: null,
-      };
-
-  await supabase.from("companion_chats").update(payload).eq("id", id);
-  revalidatePath(REVALIDATE_PATH);
-}
-
-export async function deleteCompanionChat(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "").trim();
-  if (!id) return;
-
-  const supabase = await createClient();
-  await supabase.from("companion_chats").delete().eq("id", id);
-  revalidatePath(REVALIDATE_PATH);
-}
+export const deleteCompanionChat = defineAction(
+  {
+    schema: z.object({ id: zId }),
+    audit: (i) => ({ action: "companion.delete", target: i.id }),
+    revalidate: PATHS,
+  },
+  async ({ id }, { supabase }) => {
+    const { error } = await supabase.from("companion_chats").delete().eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: "已删除" };
+  },
+);

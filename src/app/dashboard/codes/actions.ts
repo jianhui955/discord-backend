@@ -1,54 +1,47 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { CODES_EVENT_CODE } from "@/lib/types";
-import {
-  parseRemindTimeFromForm,
-  upsertEventRemind,
-} from "@/lib/event-remind-server";
+import { z } from "zod";
+import { dbError, defineAction, zId } from "@/lib/actions/safe-action";
 
-export type ActionState = { error?: string; success?: boolean };
+const PATHS = ["/dashboard/codes", "/dashboard"];
+const CODE_RE = /[A-Za-z0-9-]{6,40}/g;
 
-const REVALIDATE_PATH = "/dashboard/codes";
+/** 批量导入：和 bot 在兑换码频道里的规则一样（6–40 位字母数字和 -，统一大写），已存在的跳过 */
+export const importCodes = defineAction(
+  {
+    schema: z.object({ text: z.string().min(1, "请粘贴兑换码") }),
+    audit: () => ({ action: "codes.import" }),
+    revalidate: PATHS,
+  },
+  async ({ text }, { supabase }) => {
+    const codes = [...new Set((text.match(CODE_RE) ?? []).map((c) => c.toUpperCase()))];
+    if (codes.length === 0) {
+      return { ok: false, error: "没有找到兑换码（6–40 位字母、数字或 -）", fieldErrors: { text: "没有找到兑换码" } };
+    }
+    if (codes.length > 500) return { ok: false, error: "一次最多导入 500 个。" };
 
-export async function toggleCodesRemind(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const remind = formData.get("remind") === "true";
-  const { error } = await upsertEventRemind(CODES_EVENT_CODE, { remind });
+    const { data: existing, error: readError } = await supabase.from("codes").select("code").in("code", codes);
+    if (readError) return dbError(readError);
+    const have = new Set((existing ?? []).map((r) => String(r.code).toUpperCase()));
+    const fresh = codes.filter((c) => !have.has(c));
 
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
+    if (fresh.length) {
+      const { error } = await supabase.from("codes").insert(fresh.map((code) => ({ code, status: "new" })));
+      if (error) return dbError(error);
+    }
+    return { ok: true, message: `新增 ${fresh.length} 个，跳过已存在的 ${codes.length - fresh.length} 个` };
+  },
+);
 
-export async function updateCodesChannel(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const channelId = String(formData.get("channel_id") ?? "").trim() || null;
-  const { error } = await upsertEventRemind(CODES_EVENT_CODE, {
-    channel_id: channelId,
-  });
-
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function updateCodesRemindTime(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const parsed = parseRemindTimeFromForm(formData);
-  if (parsed.error) return { error: parsed.error };
-
-  const { error } = await upsertEventRemind(CODES_EVENT_CODE, {
-    remind_time: parsed.times,
-  });
-
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
+export const deleteCode = defineAction(
+  {
+    schema: z.object({ id: zId, code: z.string() }),
+    audit: (i) => ({ action: "codes.delete", target: i.code }),
+    revalidate: PATHS,
+  },
+  async ({ id }, { supabase }) => {
+    const { error } = await supabase.from("codes").delete().eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: "已删除" };
+  },
+);

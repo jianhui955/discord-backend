@@ -1,19 +1,21 @@
 import type { Metadata } from "next";
+import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "后台管理系统",
-  description: "基于 Next.js + Supabase 的简单后台管理系统",
+  title: {
+    default: "白雲 Bot 控制台",
+    template: "%s · 白雲 Bot 控制台",
+  },
+  description: "白雲機器人的后台管理：成员、公告、活动、AI 与 bot 配置",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN">
-      <body className="antialiased">{children}</body>
+    <html lang="zh-CN" suppressHydrationWarning>
+      <body>
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

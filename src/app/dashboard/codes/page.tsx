@@ -1,178 +1,124 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { Download, RefreshCw, Ticket } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import {
-  toggleCodesRemind,
-  updateCodesChannel,
-  updateCodesRemindTime,
-} from "@/app/dashboard/codes/actions";
-import { CodesTable } from "@/components/codes-table";
-import { RemindSettings } from "@/components/remind-settings";
-import { CODES_PAGE_SIZE, type CodeRecord } from "@/lib/codes";
-import { normalizeRemindTimeFromDb } from "@/lib/remind-time";
-import {
-  CODES_EVENT_CODE,
-  type Channel,
-  type EventRemind,
-} from "@/lib/types";
+import { getChannels } from "@/lib/discord-data";
+import { normalizeRemindTimeFromDb } from "@/lib/domain/remind-time";
+import { CODES_EVENT_CODE } from "@/lib/domain/reminders";
+import { ilikeTerm, pageParam, param, rangeFor, type SearchParams } from "@/lib/search-params";
+import { formatDateTime, formatRelative } from "@/lib/format";
+import { PageHeader, EmptyState } from "@/components/common/page-header";
+import { LoadError } from "@/components/common/notice";
+import { JobButton } from "@/components/common/job-button";
+import { RemindSettingsCard } from "@/components/common/remind-settings-card";
+import { Pagination, SearchInput } from "@/components/common/url-controls";
+import { StatusBadge } from "@/components/common/status-badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { runSimpleJob } from "@/app/dashboard/jobs/actions";
+import { CodeRowActions, ImportCodesButton } from "./codes-client";
 
+export const metadata: Metadata = { title: "兑换码" };
 export const dynamic = "force-dynamic";
 
-export default async function CodesPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ page?: string }>;
-}) {
-  const { page: pageParam } = await searchParams;
-  const page = Math.max(1, parseInt(pageParam ?? "1", 10) || 1);
-  const from = (page - 1) * CODES_PAGE_SIZE;
-  const to = from + CODES_PAGE_SIZE - 1;
+const PAGE_SIZE = 25;
+
+export default async function CodesPage({ searchParams }: { searchParams: SearchParams }) {
+  const sp = await searchParams;
+  const q = param(sp, "q");
+  const page = pageParam(sp);
+  const [from, to] = rangeFor(page, PAGE_SIZE);
 
   const supabase = await createClient();
+  let query = supabase.from("codes").select("id, code, status, created_at", { count: "exact" });
+  if (q) query = query.ilike("code", ilikeTerm(q));
 
-  const [codesResult, remindResult, channelsResult] = await Promise.all([
-    supabase
-      .from("codes")
-      .select("*", { count: "exact" })
-      .order("created_at", { ascending: false })
-      .range(from, to),
-    supabase
-      .from("event_remind")
-      .select("*")
-      .eq("event_code", CODES_EVENT_CODE)
-      .maybeSingle(),
-    supabase
-      .from("channel")
-      .select("channel_name, channel_id, type")
-      .eq("type", "GuildText")
-      .order("channel_name", { ascending: true }),
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const [codes, remind, weekCount, channels] = await Promise.all([
+    query.order("created_at", { ascending: false }).range(from, to),
+    supabase.from("event_remind").select("*").eq("event_code", CODES_EVENT_CODE).maybeSingle(),
+    supabase.from("codes").select("id", { count: "exact", head: true }).gte("created_at", since),
+    getChannels(),
   ]);
 
-  const codes = (codesResult.data ?? []) as CodeRecord[];
-  const total = codesResult.count ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / CODES_PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-
-  const remindRow = remindResult.data as EventRemind | null;
-  const remindEnabled = remindRow?.remind ?? false;
-  const selectedChannelId = remindRow?.channel_id
-    ? String(remindRow.channel_id)
-    : "";
-  const remindTime = normalizeRemindTimeFromDb(remindRow?.remind_time);
-
-  const channels = ((channelsResult.data ?? []) as Channel[]).map((c) => ({
-    channel_name: String(c.channel_name ?? ""),
-    channel_id: String(c.channel_id ?? "").trim(),
-    type: String(c.type ?? ""),
-  }));
-
-  const error =
-    codesResult.error ?? remindResult.error ?? channelsResult.error;
+  const rows = codes.data ?? [];
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">兑换码管理</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          管理兑换码提醒开关、提醒频道与 codes 表数据
-        </p>
-      </div>
+    <>
+      <PageHeader
+        title="兑换码"
+        description="成员在兑换码频道发的码、以及 bot 定时自动抓到的码，都会记录在这里。"
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <a href="/dashboard/codes/export">
+                <Download /> 导出 CSV
+              </a>
+            </Button>
+            <ImportCodesButton />
+            <JobButton action={runSimpleJob} input={{ type: "run_code_auto" }} jobType="run_code_auto">
+              <RefreshCw /> 立即抓取
+            </JobButton>
+          </>
+        }
+      />
+      <LoadError error={codes.error ?? remind.error} tables={["codes", "event_remind"]} />
 
-      {error ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-          <p className="font-semibold">无法读取数据</p>
-          <p className="mt-1">
-            {error.message}。请确认相关表已存在且已配置读取权限。
-          </p>
-        </div>
-      ) : null}
-
-      <RemindSettings
-        title="兑换码提醒功能"
+      <RemindSettingsCard
         eventCode={CODES_EVENT_CODE}
-        enabled={remindEnabled}
-        selectedChannelId={selectedChannelId}
-        remindTime={remindTime}
+        title="自动抓取"
+        description="到了设置的时间，bot 会去抓最新兑换码，有新码就发到投放频道。"
+        enabled={Boolean(remind.data?.remind)}
+        channelId={remind.data?.channel_id ? String(remind.data.channel_id) : ""}
+        times={normalizeRemindTimeFromDb(remind.data?.remind_time) ?? []}
         channels={channels}
-        toggleAction={toggleCodesRemind}
-        channelAction={updateCodesChannel}
-        remindTimeAction={updateCodesRemindTime}
-        channelSelectId="codes-channel"
-        remindTimeInputId="codes-remind-time"
       />
 
-      <CodesTable codes={codes} />
-
-      {total > 0 ? (
-        <Pagination
-          page={safePage}
-          totalPages={totalPages}
-          total={total}
-          from={from + 1}
-          to={Math.min(from + CODES_PAGE_SIZE, total)}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function Pagination({
-  page,
-  totalPages,
-  total,
-  from,
-  to,
-}: {
-  page: number;
-  totalPages: number;
-  total: number;
-  from: number;
-  to: number;
-}) {
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <p className="text-sm text-slate-500">
-        共 {total} 条，显示第 {from}–{to} 条
-      </p>
-      <div className="flex items-center gap-2">
-        <PaginationLink href={`/dashboard/codes?page=${page - 1}`} disabled={page <= 1}>
-          上一页
-        </PaginationLink>
-        <span className="px-3 text-sm text-slate-600">
-          {page} / {totalPages}
-        </span>
-        <PaginationLink
-          href={`/dashboard/codes?page=${page + 1}`}
-          disabled={page >= totalPages}
-        >
-          下一页
-        </PaginationLink>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-muted-foreground">
+          共 {codes.count ?? 0} 个{q ? "匹配" : ""}兑换码 · 近 7 天新增 {weekCount.count ?? 0} 个
+        </p>
+        <SearchInput placeholder="搜索兑换码…" />
       </div>
-    </div>
-  );
-}
 
-function PaginationLink({
-  href,
-  disabled,
-  children,
-}: {
-  href: string;
-  disabled: boolean;
-  children: React.ReactNode;
-}) {
-  if (disabled) {
-    return (
-      <span className="rounded-lg border border-slate-100 px-3 py-1.5 text-sm text-slate-300">
-        {children}
-      </span>
-    );
-  }
-  return (
-    <Link
-      href={href}
-      className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
-    >
-      {children}
-    </Link>
+      <Card className="gap-0 overflow-hidden py-0">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableHead>兑换码</TableHead>
+              <TableHead>状态</TableHead>
+              <TableHead>首次记录</TableHead>
+              <TableHead className="w-12" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={4}>
+                  <EmptyState icon={Ticket} title={q ? "没有匹配的兑换码" : "还没有兑换码"} />
+                </TableCell>
+              </TableRow>
+            ) : (
+              rows.map((r) => (
+                <TableRow key={String(r.id)}>
+                  <TableCell className="font-mono font-medium">{r.code}</TableCell>
+                  <TableCell>
+                    <StatusBadge tone={r.status === "new" ? "info" : "neutral"}>{String(r.status ?? "—")}</StatusBadge>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground" suppressHydrationWarning>
+                    {formatDateTime(r.created_at)}
+                    <span className="ml-2 text-xs">（{formatRelative(r.created_at)}）</span>
+                  </TableCell>
+                  <TableCell>
+                    <CodeRowActions id={String(r.id)} code={String(r.code)} />
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </Card>
+      <Pagination page={page} pageSize={PAGE_SIZE} total={codes.count ?? 0} />
+    </>
   );
 }

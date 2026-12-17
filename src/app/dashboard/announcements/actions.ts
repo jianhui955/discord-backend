@@ -1,88 +1,72 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { normalizeWeekdays, type Weekday } from "@/lib/types";
+import { z } from "zod";
+import { dbError, defineAction, zBoolish, zId } from "@/lib/actions/safe-action";
+import { enqueueJob } from "@/lib/jobs-server";
 
-export type ActionState = { error?: string; success?: boolean };
+import { announcementSchema } from "./schemas";
 
-const REVALIDATE_PATH = "/dashboard/announcements";
+const PATHS = ["/dashboard/announcements"];
 
-const TIME_RE = /^(\d{1,2}):(\d{2})$/;
+export const upsertAnnouncement = defineAction(
+  {
+    schema: announcementSchema,
+    audit: (i) => ({ action: i.id ? "announcement.update" : "announcement.create", target: i.id || undefined }),
+    revalidate: PATHS,
+  },
+  async ({ id, ...payload }, { supabase }) => {
+    const { error } = id
+      ? await supabase.from("announcements").update(payload).eq("id", id)
+      : await supabase.from("announcements").insert(payload);
+    if (error) return dbError(error);
+    return { ok: true, message: id ? "公告已更新" : "公告已添加" };
+  },
+);
 
-function parseTime(raw: FormDataEntryValue | null): {
-  time?: string;
-  error?: string;
-} {
-  const text = String(raw ?? "").trim();
-  if (!text) return { error: "公告时间不能为空。" };
-  const match = text.match(TIME_RE);
-  if (!match) {
-    return { error: "时间格式无效，请使用 HH:MM，例如 10:00。" };
-  }
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    return { error: "时间超出范围：小时 0–23，分钟 0–59。" };
-  }
-  return {
-    time: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
-  };
-}
+export const toggleAnnouncement = defineAction(
+  {
+    schema: z.object({ id: zId, status: z.boolean() }),
+    audit: (i) => ({ action: "announcement.toggle", target: i.id, detail: { status: i.status } }),
+    revalidate: PATHS,
+  },
+  async ({ id, status }, { supabase }) => {
+    const { error } = await supabase.from("announcements").update({ status }).eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: status ? "已启用" : "已暂停" };
+  },
+);
 
-function parseWeekdaysFromForm(formData: FormData): Weekday[] {
-  const all = formData.getAll("date");
-  return normalizeWeekdays(all.map((v) => String(v)));
-}
+export const deleteAnnouncement = defineAction(
+  {
+    schema: z.object({ id: zId }),
+    audit: (i) => ({ action: "announcement.delete", target: i.id }),
+    revalidate: PATHS,
+  },
+  async ({ id }, { supabase }) => {
+    const { error } = await supabase.from("announcements").delete().eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: "已删除" };
+  },
+);
 
-function parseStatus(raw: FormDataEntryValue | null): boolean {
-  const v = String(raw ?? "").trim();
-  return v === "true" || v === "1";
-}
+/** 不等排期，现在就发一次 */
+export const sendAnnouncementNow = defineAction(
+  {
+    schema: z.object({ id: zId }),
+    audit: (i) => ({ action: "announcement.send_now", target: i.id }),
+  },
+  async ({ id }, ctx) => enqueueJob(ctx, "send_announcement", { announcement_id: id }),
+);
 
-export async function upsertAnnouncement(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const id = String(formData.get("id") ?? "").trim();
-  const content = String(formData.get("content") ?? "").trim();
-  const weekdays = parseWeekdaysFromForm(formData);
-  const timeParsed = parseTime(formData.get("time"));
-  const channelId = String(formData.get("channel_id") ?? "").trim();
-  const status = parseStatus(formData.get("status"));
-
-  if (!content) return { error: "公告内容不能为空。" };
-  if (weekdays.length === 0) return { error: "请至少选择一天（周一至周日）。" };
-  if (timeParsed.error || !timeParsed.time) {
-    return { error: timeParsed.error ?? "时间无效。" };
-  }
-  if (!channelId) return { error: "请选择投放平台（频道）。" };
-
-  const supabase = await createClient();
-  const payload = {
-    content,
-    date: weekdays,
-    time: timeParsed.time,
-    channel_id: channelId,
-    status,
-  };
-
-  const { error } = id
-    ? await supabase.from("announcements").update(payload).eq("id", id)
-    : await supabase.from("announcements").insert(payload);
-
-  if (error) return { error: error.message };
-
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function deleteAnnouncement(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "").trim();
-  if (!id) return;
-
-  const supabase = await createClient();
-  await supabase.from("announcements").delete().eq("id", id);
-
-  revalidatePath(REVALIDATE_PATH);
-}
+/** 发一条临时消息到任意频道（不保存为定时公告） */
+export const sendMessageNow = defineAction(
+  {
+    schema: z.object({
+      channel_id: z.string().trim().min(1, "请选择频道"),
+      content: z.string().trim().min(1, "内容不能为空").max(2000, "Discord 一条消息最多 2000 字"),
+      mention_member_role: zBoolish.default(false),
+    }),
+    audit: (i) => ({ action: "message.send", target: i.channel_id }),
+  },
+  async (input, ctx) => enqueueJob(ctx, "send_message", input),
+);

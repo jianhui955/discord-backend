@@ -1,68 +1,81 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { parseNicknamesInput } from "@/lib/member-nickname";
-import type { MemberStatus } from "@/lib/types";
+import { z } from "zod";
+import { dbError, defineAction, zId } from "@/lib/actions/safe-action";
+import { parseNicknamesInput } from "@/lib/domain/member-nickname";
 
-export type ActionState = { error?: string; success?: boolean };
+const PATHS = ["/dashboard/members", "/dashboard"];
+const zStatus = z.enum(["active", "inactive", "banned"], { message: "状态取值非法" });
 
-const STATUSES: MemberStatus[] = ["active", "inactive", "banned"];
+const memberSchema = z.object({
+  id: z.string().trim().optional().default(""),
+  username: z.string().trim().min(1, "用户名不能为空").max(100, "用户名太长"),
+  email: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || z.email().safeParse(v).success, "邮箱格式不对")
+    .default(""),
+  dob: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v), "生日格式应为 YYYY-MM-DD")
+    .default(""),
+  status: zStatus.default("active"),
+  note: z.string().trim().max(1000).default(""),
+  introduce: z.string().trim().max(4000, "人物介绍最多 4000 字").default(""),
+  nickname: z.string().default(""),
+});
 
-export async function upsertMember(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const id = String(formData.get("id") ?? "").trim();
-  const username = String(formData.get("username") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
-  const status = String(formData.get("status") ?? "active") as MemberStatus;
-  const note = String(formData.get("note") ?? "").trim();
-  const introduce = String(formData.get("introduce") ?? "").trim();
-  const nicknames = parseNicknamesInput(String(formData.get("nickname") ?? ""));
-  const dobRaw = String(formData.get("dob") ?? "").trim();
+export const upsertMember = defineAction(
+  {
+    schema: memberSchema,
+    audit: (i) => ({ action: i.id ? "member.update" : "member.create", target: i.username }),
+    revalidate: PATHS,
+  },
+  async (input, { supabase }) => {
+    const nicknames = parseNicknamesInput(input.nickname);
+    const payload = {
+      username: input.username,
+      email: input.email || null,
+      dob: input.dob || null,
+      status: input.status,
+      note: input.note || null,
+      introduce: input.introduce || null,
+      nickname: nicknames.length ? nicknames : null,
+    };
+    const { error } = input.id
+      ? await supabase.from("members").update(payload).eq("id", input.id)
+      : await supabase.from("members").insert(payload);
+    if (error) return dbError(error);
+    return { ok: true, message: input.id ? "成员已更新" : "成员已添加" };
+  },
+);
 
-  if (!username) {
-    return { error: "用户名不能为空。" };
-  }
-  if (!STATUSES.includes(status)) {
-    return { error: "状态取值非法。" };
-  }
-  if (dobRaw && !/^\d{4}-\d{2}-\d{2}$/.test(dobRaw)) {
-    return { error: "生日格式无效，请使用 YYYY-MM-DD。" };
-  }
+export const deleteMember = defineAction(
+  {
+    schema: z.object({ id: zId, username: z.string().optional() }),
+    audit: (i) => ({ action: "member.delete", target: i.username ?? i.id }),
+    revalidate: PATHS,
+  },
+  async ({ id }, { supabase }) => {
+    const { error } = await supabase.from("members").delete().eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: "已删除" };
+  },
+);
 
-  const supabase = await createClient();
-  const payload = {
-    username,
-    email: email || null,
-    dob: dobRaw || null,
-    status,
-    note: note || null,
-    introduce: introduce || null,
-    nickname: nicknames.length > 0 ? nicknames : null,
-  };
-
-  const { error } = id
-    ? await supabase.from("members").update(payload).eq("id", id)
-    : await supabase.from("members").insert(payload);
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  revalidatePath("/dashboard/members");
-  revalidatePath("/dashboard");
-  return { success: true };
-}
-
-export async function deleteMember(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "").trim();
-  if (!id) return;
-
-  const supabase = await createClient();
-  await supabase.from("members").delete().eq("id", id);
-
-  revalidatePath("/dashboard/members");
-  revalidatePath("/dashboard");
-}
+export const setMembersStatus = defineAction(
+  {
+    schema: z.object({
+      ids: z.array(zId).min(1, "请先选择成员").max(500),
+      status: zStatus,
+    }),
+    audit: (i) => ({ action: "member.bulk_status", target: i.status, detail: { count: i.ids.length } }),
+    revalidate: PATHS,
+  },
+  async ({ ids, status }, { supabase }) => {
+    const { error } = await supabase.from("members").update({ status }).in("id", ids);
+    if (error) return dbError(error);
+    return { ok: true, message: `已更新 ${ids.length} 位成员` };
+  },
+);

@@ -1,92 +1,51 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { BIRTHDAY_EVENT_CODE } from "@/lib/types";
-import {
-  parseRemindTimeFromForm,
-  upsertEventRemind,
-} from "@/lib/event-remind-server";
+import { z } from "zod";
+import { dbError, defineAction, zBoolish, zId } from "@/lib/actions/safe-action";
 
-export type ActionState = { error?: string; success?: boolean };
+const PATHS = ["/dashboard/birthday-reminders"];
 
-const REVALIDATE_PATH = "/dashboard/birthday-reminders";
+export const upsertTemplate = defineAction(
+  {
+    schema: z.object({
+      id: z.string().trim().default(""),
+      content: z.string().trim().min(1, "模板内容不能为空").max(2000, "最多 2000 字"),
+      status: zBoolish.default(true),
+    }),
+    audit: (i) => ({ action: i.id ? "birthday_template.update" : "birthday_template.create", target: i.id || undefined }),
+    revalidate: PATHS,
+  },
+  async ({ id, content, status }, { supabase }) => {
+    const { error } = id
+      ? await supabase.from("birthday_reminder_templates").update({ content, status }).eq("id", id)
+      : await supabase.from("birthday_reminder_templates").insert({ content, status });
+    if (error) return dbError(error);
+    return { ok: true, message: id ? "模板已更新" : "模板已添加" };
+  },
+);
 
-export async function toggleBirthdayRemind(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const remind = formData.get("remind") === "true";
-  const { error } = await upsertEventRemind(BIRTHDAY_EVENT_CODE, { remind });
+export const toggleTemplate = defineAction(
+  {
+    schema: z.object({ id: zId, status: z.boolean() }),
+    audit: (i) => ({ action: "birthday_template.toggle", target: i.id, detail: { status: i.status } }),
+    revalidate: PATHS,
+  },
+  async ({ id, status }, { supabase }) => {
+    const { error } = await supabase.from("birthday_reminder_templates").update({ status }).eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: status ? "已启用" : "已停用" };
+  },
+);
 
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function updateBirthdayChannel(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const channelId = String(formData.get("channel_id") ?? "").trim() || null;
-  const { error } = await upsertEventRemind(BIRTHDAY_EVENT_CODE, {
-    channel_id: channelId,
-  });
-
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function updateBirthdayRemindTime(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const parsed = parseRemindTimeFromForm(formData);
-  if (parsed.error) return { error: parsed.error };
-
-  const { error } = await upsertEventRemind(BIRTHDAY_EVENT_CODE, {
-    remind_time: parsed.times,
-  });
-
-  if (error) return { error: error.message };
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function upsertTemplate(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const id = String(formData.get("id") ?? "").trim();
-  const content = String(formData.get("content") ?? "").trim();
-  const status = formData.get("status") === "true";
-
-  if (!content) {
-    return { error: "模板内容不能为空。" };
-  }
-
-  const supabase = await createClient();
-  const payload = { content, status };
-
-  const { error } = id
-    ? await supabase.from("birthday_reminder_templates").update(payload).eq("id", id)
-    : await supabase.from("birthday_reminder_templates").insert(payload);
-
-  if (error) {
-    return { error: error.message };
-  }
-
-  revalidatePath(REVALIDATE_PATH);
-  return { success: true };
-}
-
-export async function deleteTemplate(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "").trim();
-  if (!id) return;
-
-  const supabase = await createClient();
-  await supabase.from("birthday_reminder_templates").delete().eq("id", id);
-
-  revalidatePath(REVALIDATE_PATH);
-}
+export const deleteTemplate = defineAction(
+  {
+    schema: z.object({ id: zId }),
+    audit: (i) => ({ action: "birthday_template.delete", target: i.id }),
+    revalidate: PATHS,
+  },
+  async ({ id }, { supabase }) => {
+    const { error } = await supabase.from("birthday_reminder_templates").delete().eq("id", id);
+    if (error) return dbError(error);
+    return { ok: true, message: "已删除" };
+  },
+);
