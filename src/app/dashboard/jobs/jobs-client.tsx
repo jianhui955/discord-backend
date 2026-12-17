@@ -23,6 +23,7 @@ import { EmptyState } from "@/components/common/page-header";
 import { StatusBadge } from "@/components/common/status-badge";
 import { useHeartbeat } from "@/components/shell/bot-status";
 import { useCan } from "@/components/shell/role-context";
+import { uniqueChannelName } from "@/lib/realtime";
 
 export function BotHealthCard({ initial, pending }: { initial: BotHeartbeat | null; pending: number }) {
   const { heartbeat: hb, online, now } = useHeartbeat(initial);
@@ -66,7 +67,7 @@ export function JobsTable({ jobs }: { jobs: BotJob[] }) {
     const supabase = createClient();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const channel = supabase
-      .channel("jobs-page")
+      .channel(uniqueChannelName("jobs-page"))
       .on("postgres_changes", { event: "*", schema: "public", table: "bot_jobs" }, () => {
         clearTimeout(timer);
         timer = setTimeout(() => router.refresh(), 400);

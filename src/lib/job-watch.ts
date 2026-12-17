@@ -3,6 +3,7 @@
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { jobLabel, jobResultMessage, type BotJob } from "@/lib/jobs";
+import { uniqueChannelName } from "@/lib/realtime";
 
 const WATCH_TIMEOUT_MS = 3 * 60_000;
 const POLL_MS = 4_000;
@@ -21,7 +22,7 @@ export function watchJob(jobId: number, type: string, onDone?: (job: BotJob) => 
   let finished = false;
 
   const channel = supabase
-    .channel(`job-${jobId}`)
+    .channel(uniqueChannelName(`job-${jobId}`))
     .on(
       "postgres_changes",
       { event: "UPDATE", schema: "public", table: "bot_jobs", filter: `id=eq.${jobId}` },

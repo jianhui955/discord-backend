@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { isBotOnline, type BotHeartbeat } from "@/lib/jobs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatRelative } from "@/lib/format";
+import { uniqueChannelName } from "@/lib/realtime";
 
 /** 订阅 bot_heartbeat，实时显示 bot 是否在线 */
 export function useHeartbeat(initial: BotHeartbeat | null) {
@@ -16,7 +17,7 @@ export function useHeartbeat(initial: BotHeartbeat | null) {
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
-      .channel("bot-heartbeat")
+      .channel(uniqueChannelName("bot-heartbeat"))
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "bot_heartbeat" },
