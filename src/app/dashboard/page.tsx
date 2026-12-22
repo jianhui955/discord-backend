@@ -106,7 +106,7 @@ export default async function DashboardPage() {
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>AI 对话量</CardTitle>
-            <CardDescription>近 7 天成员发给 bot 的消息（/ask + 陪聊），共 {weekTotal} 条</CardDescription>
+            <CardDescription>近 7 天成员发给 bot 的消息（/ask、点名回复、陪聊），共 {weekTotal} 条</CardDescription>
             <CardAction>
               <Button variant="ghost" size="sm" asChild>
                 <Link href="/dashboard/ai/history">
