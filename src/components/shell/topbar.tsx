@@ -33,7 +33,7 @@ export function Topbar({
   const [open, setOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60 lg:px-6">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border/60 bg-background/80 px-4 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 lg:px-6">
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
           <Button variant="ghost" size="icon" className="lg:hidden" aria-label="打开菜单">
@@ -41,14 +41,14 @@ export function Topbar({
           </Button>
         </SheetTrigger>
         <SheetContent side="left" className="w-72 bg-sidebar p-0">
-          <SheetHeader className="h-14 justify-center border-b px-4">
+          <SheetHeader className="h-14 justify-center px-4">
             <SheetTitle asChild>
               <div>
                 <Brand />
               </div>
             </SheetTitle>
           </SheetHeader>
-          <div className="scrollbar-thin overflow-y-auto px-2 py-4">
+          <div className="scrollbar-thin overflow-y-auto px-3 pt-2 pb-4">
             <NavLinks role={role} onNavigate={() => setOpen(false)} />
           </div>
         </SheetContent>

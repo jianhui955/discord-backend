@@ -29,7 +29,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             role={admin.role}
             heartbeat={(heartbeat as BotHeartbeat | null) ?? null}
           />
-          <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 lg:p-8">
+          <main className="mx-auto w-full max-w-6xl flex-1 space-y-8 p-4 lg:p-8">
             {!admin.rbacReady ? (
               <Notice tone="warning" title="还没启用权限控制">
                 请在 Supabase SQL Editor 依次执行 <code>supabase/migrations</code> 里的 002–004。

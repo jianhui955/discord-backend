@@ -33,9 +33,9 @@ export default function GlobalError({
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#f6f7fb",
+          background: "#f5f5f7",
           fontFamily:
-            'system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif',
+            '-apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif',
         }}
       >
         <div
@@ -45,14 +45,14 @@ export default function GlobalError({
             padding: 32,
             textAlign: "center",
             background: "#fff",
-            border: "1px solid #e2e8f0",
+            border: "1px solid #e5e5ea",
             borderRadius: 16,
           }}
         >
-          <h1 style={{ fontSize: 18, fontWeight: 600, color: "#0f172a" }}>
+          <h1 style={{ fontSize: 18, fontWeight: 600, color: "#1d1d1f" }}>
             页面出错了
           </h1>
-          <p style={{ marginTop: 8, fontSize: 14, color: "#64748b" }}>
+          <p style={{ marginTop: 8, fontSize: 14, color: "#6e6e73" }}>
             页面加载时发生异常，通常刷新即可恢复。
           </p>
           <div
@@ -69,9 +69,9 @@ export default function GlobalError({
                 padding: "8px 16px",
                 fontSize: 14,
                 borderRadius: 8,
-                border: "1px solid #e2e8f0",
+                border: "1px solid #e5e5ea",
                 background: "#fff",
-                color: "#475569",
+                color: "#1d1d1f",
                 cursor: "pointer",
               }}
             >
@@ -84,7 +84,7 @@ export default function GlobalError({
                 fontSize: 14,
                 borderRadius: 8,
                 border: "none",
-                background: "#4f46e5",
+                background: "#0071e3",
                 color: "#fff",
                 cursor: "pointer",
               }}

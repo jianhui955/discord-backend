@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "没有权限" };
 export default function ForbiddenPage() {
   return (
     <div className="flex min-h-svh items-center justify-center px-4">
-      <div className="w-full max-w-sm rounded-xl border bg-card p-8 text-center shadow-sm">
+      <div className="w-full max-w-sm rounded-2xl bg-card p-8 text-center ring-1 ring-foreground/5">
         <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-destructive/10">
           <ShieldX className="size-6 text-destructive" />
         </div>

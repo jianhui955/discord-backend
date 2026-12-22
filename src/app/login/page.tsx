@@ -11,20 +11,16 @@ export default async function LoginPage({
   const { redirect } = await searchParams;
 
   return (
-    <div className="relative flex min-h-svh items-center justify-center overflow-hidden px-4">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_30rem_at_50%_-10%,color-mix(in_oklch,var(--primary)_22%,transparent),transparent)]"
-      />
-      <div className="relative w-full max-w-sm">
+    <div className="flex min-h-svh items-center justify-center px-4 py-10">
+      <div className="w-full max-w-sm">
         <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
+          <div className="mx-auto mb-5 flex size-16 items-center justify-center rounded-2xl bg-primary text-2xl font-bold text-primary-foreground">
             雲
           </div>
-          <h1 className="text-xl font-semibold">白雲 Bot 控制台</h1>
+          <h1 className="text-2xl font-bold tracking-tight">白雲 Bot 控制台</h1>
           <p className="mt-1 text-sm text-muted-foreground">登录以管理机器人与社群</p>
         </div>
-        <div className="rounded-xl border bg-card p-6 shadow-sm">
+        <div className="rounded-2xl bg-card p-6 ring-1 ring-foreground/5">
           <LoginForm redirectTo={redirect ?? "/dashboard"} />
         </div>
         <p className="mt-6 text-center text-xs text-muted-foreground">没有账号？请联系管理员在后台为你开通。</p>

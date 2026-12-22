@@ -22,7 +22,7 @@ export default async function SettingsPage() {
   ]);
 
   return (
-    <>
+    <div className="mx-auto max-w-3xl space-y-8">
       <PageHeader
         title="Bot 设置"
         description="原本写死在 bot 代码里的频道、身份组和功能开关。保存后 bot 通过 Realtime 立即生效，不用重新部署。"
@@ -34,19 +34,17 @@ export default async function SettingsPage() {
         </Notice>
       ) : null}
       <VoiceTtsCard enabled={tts} />
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        {GROUPS.map((g) => (
-          <SettingsEditor
-            key={g}
-            title={SETTING_GROUPS[g].title}
-            description={SETTING_GROUPS[g].description}
-            defs={SETTING_DEFS.filter((d) => d.group === g)}
-            rows={rows}
-            channels={channels}
-            roles={roles}
-          />
-        ))}
-      </div>
-    </>
+      {GROUPS.map((g) => (
+        <SettingsEditor
+          key={g}
+          title={SETTING_GROUPS[g].title}
+          description={SETTING_GROUPS[g].description}
+          defs={SETTING_DEFS.filter((d) => d.group === g)}
+          rows={rows}
+          channels={channels}
+          roles={roles}
+        />
+      ))}
+    </div>
   );
 }

@@ -8,14 +8,21 @@ import { SENDABLE_CHANNEL_TYPES, type Channel, type DiscordRole } from "@/lib/do
 import { formatRelative } from "@/lib/format";
 import { useAction } from "@/hooks/use-action";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import { ActionForm, Field, SubmitButton } from "@/components/forms/action-form";
+import { SettingGroup, SettingRow } from "@/components/common/setting-row";
+import { ActionForm, SubmitButton, useFormState } from "@/components/forms/action-form";
 import { ChannelMultiPicker, ChannelPicker, RolePicker } from "@/components/forms/discord-pickers";
 import { useCan } from "@/components/shell/role-context";
+
+/** 没列出的类型用左右排列 */
+const LAYOUTS: Partial<Record<SettingDef["kind"], "inline" | "stacked">> = {
+  bool: "inline",
+  prompt: "stacked",
+  channels: "stacked",
+};
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const arr = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
@@ -57,32 +64,22 @@ export function SettingsEditor({
   const version = defs.map((d) => byKey.get(d.key)?.updated_at ?? "").join("|");
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
-      </CardHeader>
-      <ActionForm
-        key={version}
-        action={(fd: FormData) => saveBotSettings(collect(defs, byKey, fd))}
-        success={false}
-      >
-        <fieldset disabled={!canManage} className="contents">
-          <CardContent className="space-y-6">
-            {defs.map((def) => (
-              <SettingField key={def.key} def={def} row={byKey.get(def.key)} channels={channels} roles={roles} />
-            ))}
-          </CardContent>
-          {canManage ? (
-            <CardFooter className="mt-6 justify-end border-t pt-6">
-              <SubmitButton>保存{title}</SubmitButton>
-            </CardFooter>
-          ) : (
-            <CardFooter className="mt-6 border-t pt-6 text-sm text-muted-foreground">需要「管理员」权限才能修改</CardFooter>
-          )}
-        </fieldset>
-      </ActionForm>
-    </Card>
+    <ActionForm
+      key={version}
+      action={(fd: FormData) => saveBotSettings(collect(defs, byKey, fd))}
+      success={false}
+    >
+      <fieldset disabled={!canManage} className="contents">
+        <SettingGroup title={title} description={description}>
+          {defs.map((def) => (
+            <SettingField key={def.key} def={def} row={byKey.get(def.key)} channels={channels} roles={roles} />
+          ))}
+          <div className="flex justify-end px-4 py-3 text-sm text-muted-foreground">
+            {canManage ? <SubmitButton>保存{title}</SubmitButton> : "需要「管理员」权限才能修改"}
+          </div>
+        </SettingGroup>
+      </fieldset>
+    </ActionForm>
   );
 }
 
@@ -98,6 +95,7 @@ function SettingField({
   roles: DiscordRole[];
 }) {
   const canManage = useCan("admin");
+  const { fieldErrors } = useFormState();
   const reset = useAction(resetBotSetting);
   const value = effectiveValue(row);
   const custom = row != null && row.value != null;
@@ -110,6 +108,7 @@ function SettingField({
     </span>
   );
 
+  const hasHint = Boolean(def.help) || !row || custom;
   const hint = (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {def.help ? <span>{def.help}</span> : null}
@@ -122,7 +121,7 @@ function SettingField({
           type="button"
           variant="link"
           size="sm"
-          className="h-auto p-0 text-xs"
+          className="h-auto p-0 text-xs has-[>svg]:px-0"
           disabled={reset.pending}
           onClick={() => void reset.run({ key: def.key })}
         >
@@ -133,9 +132,15 @@ function SettingField({
   );
 
   return (
-    <Field label={label} name={def.key} hint={hint}>
+    <SettingRow
+      label={label}
+      htmlFor={def.key}
+      hint={hasHint ? hint : null}
+      error={fieldErrors[def.key]}
+      layout={LAYOUTS[def.kind] ?? "split"}
+    >
       <SettingControl def={def} value={value} channels={channels} roles={roles} />
-    </Field>
+    </SettingRow>
   );
 }
 

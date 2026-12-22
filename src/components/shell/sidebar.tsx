@@ -4,12 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { hasRole, type AdminRole } from "@/lib/roles";
+import { IconTile } from "@/components/common/icon-tile";
 import { NAV, isNavActive } from "@/components/shell/nav";
 
 export function Brand() {
   return (
     <Link href="/dashboard" className="flex items-center gap-2.5">
-      <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground shadow-sm">
+      <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
         雲
       </div>
       <div className="leading-tight">
@@ -36,13 +37,12 @@ export function NavLinks({
         if (items.length === 0) return null;
         return (
           <div key={group.title}>
-            <p className="px-3 pb-1.5 text-[11px] font-medium tracking-wider text-muted-foreground/80 uppercase">
+            <p className="px-2 pb-1 text-[11px] font-semibold text-muted-foreground">
               {group.title}
             </p>
             <div className="space-y-0.5">
               {items.map((item) => {
                 const active = isNavActive(pathname, item.href);
-                const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
@@ -50,13 +50,13 @@ export function NavLinks({
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors",
+                      "flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] transition-colors",
                       active
                         ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+                        : "text-sidebar-foreground hover:bg-foreground/5",
                     )}
                   >
-                    <Icon className="size-4 shrink-0" />
+                    <IconTile icon={item.icon} color={item.color} />
                     <span className="truncate">{item.label}</span>
                   </Link>
                 );
@@ -72,10 +72,10 @@ export function NavLinks({
 export function Sidebar({ role }: { role: AdminRole | null }) {
   return (
     <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
-      <div className="flex h-14 items-center border-b border-sidebar-border px-4">
+      <div className="flex h-14 items-center px-5">
         <Brand />
       </div>
-      <div className="scrollbar-thin flex-1 overflow-y-auto px-2 py-4">
+      <div className="scrollbar-thin flex-1 overflow-y-auto px-3 pt-2 pb-4">
         <NavLinks role={role} />
       </div>
     </aside>

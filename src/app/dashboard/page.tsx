@@ -2,22 +2,23 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
+  ChevronRight,
   Bot,
-  Cake,
-  CalendarDays,
   MessagesSquare,
   RefreshCw,
   Ticket,
   Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { cn } from "@/lib/utils";
 import { daysUntilBirthday } from "@/lib/domain/members";
 import { isBotOnline, jobLabel, JOB_STATUS_LABELS, JOB_STATUS_TONES as JOB_TONES, type BotHeartbeat, type BotJob } from "@/lib/jobs";
 import { formatDuration, formatRelative } from "@/lib/format";
 import { PageHeader } from "@/components/common/page-header";
 import { JobButton } from "@/components/common/job-button";
+import { IconTile, type TileColor } from "@/components/common/icon-tile";
 import { MiniBarChart } from "@/components/common/bar-chart";
-import { StatusBadge, type Tone } from "@/components/common/status-badge";
+import { StatusBadge } from "@/components/common/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { runSimpleJob } from "@/app/dashboard/jobs/actions";
@@ -87,7 +88,7 @@ export default async function DashboardPage() {
           icon={Bot}
           label="Bot 状态"
           value={online ? "在线" : "离线"}
-          tone={online ? "success" : "danger"}
+          color={online ? "green" : "red"}
           hint={
             hb
               ? online
@@ -96,9 +97,9 @@ export default async function DashboardPage() {
               : "还没收到心跳"
           }
         />
-        <StatCard icon={Users} label="正常成员" value={activeMembers.length} hint={`7 天内 ${birthdaysThisWeek} 人生日`} href="/dashboard/members" />
-        <StatCard icon={Ticket} label="今日兑换码" value={codesToday.count ?? 0} hint={`近 7 天 ${codesWeek.count ?? 0} 个`} href="/dashboard/codes" />
-        <StatCard icon={MessagesSquare} label="陪聊中的频道" value={companions.count ?? 0} hint="到时间自动关闭" href="/dashboard/companion-chats" />
+        <StatCard icon={Users} color="blue" label="正常成员" value={activeMembers.length} hint={`7 天内 ${birthdaysThisWeek} 人生日`} href="/dashboard/members" />
+        <StatCard icon={Ticket} color="purple" label="今日兑换码" value={codesToday.count ?? 0} hint={`近 7 天 ${codesWeek.count ?? 0} 个`} href="/dashboard/codes" />
+        <StatCard icon={MessagesSquare} color="orange" label="陪聊中的频道" value={companions.count ?? 0} hint="到时间自动关闭" href="/dashboard/companion-chats" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -135,9 +136,9 @@ export default async function DashboardPage() {
             {(jobs.data ?? []).length === 0 ? (
               <p className="text-sm text-muted-foreground">还没有任务</p>
             ) : (
-              <ul className="space-y-2.5">
+              <ul className="divide-y divide-border/60">
                 {((jobs.data ?? []) as BotJob[]).map((j) => (
-                  <li key={j.id} className="flex items-center justify-between gap-2 text-sm">
+                  <li key={j.id} className="flex items-center justify-between gap-2 py-2.5 text-sm first:pt-0 last:pb-0">
                     <span className="truncate">{jobLabel(j.type)}</span>
                     <span className="flex shrink-0 items-center gap-2">
                       <span className="text-xs text-muted-foreground" suppressHydrationWarning>
@@ -156,9 +157,7 @@ export default async function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <CalendarDays className="size-4" /> 最新活动
-            </CardTitle>
+            <CardTitle>最新活动</CardTitle>
             <CardAction>
               <Button variant="ghost" size="sm" asChild>
                 <Link href="/dashboard/events">
@@ -171,9 +170,9 @@ export default async function DashboardPage() {
             {(events.data ?? []).length === 0 ? (
               <p className="text-sm text-muted-foreground">还没有活动</p>
             ) : (
-              <ul className="divide-y">
+              <ul className="divide-y divide-border/60">
                 {(events.data ?? []).map((e) => (
-                  <li key={String(e.id)} className="flex items-center justify-between py-2 text-sm first:pt-0 last:pb-0">
+                  <li key={String(e.id)} className="flex items-center justify-between gap-2 py-2.5 text-sm first:pt-0 last:pb-0">
                     <span className="truncate">
                       <span className="mr-2 font-mono text-xs text-muted-foreground">#{e.id}</span>
                       {e.title}
@@ -189,11 +188,9 @@ export default async function DashboardPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Cake className="size-4" /> 快捷入口
-            </CardTitle>
+            <CardTitle>快捷入口</CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-2">
+          <CardContent className="-my-1 divide-y divide-border/60 px-2">
             {[
               ["/dashboard/settings", "Bot 配置"],
               ["/dashboard/ai/prompts", "人设与提示词"],
@@ -202,11 +199,13 @@ export default async function DashboardPage() {
               ["/dashboard/discord", "同步频道 / 身份组"],
               ["/dashboard/audit", "审计日志"],
             ].map(([href, label]) => (
-              <Button key={href} variant="outline" className="justify-between" asChild>
-                <Link href={href}>
-                  {label} <ArrowRight className="opacity-50" />
-                </Link>
-              </Button>
+              <Link
+                key={href}
+                href={href}
+                className="flex items-center justify-between px-3 py-2.5 text-sm transition-colors hover:bg-accent/50"
+              >
+                {label} <ChevronRight className="size-4 text-muted-foreground" />
+              </Link>
             ))}
           </CardContent>
         </Card>
@@ -216,35 +215,27 @@ export default async function DashboardPage() {
 }
 
 function StatCard({
-  icon: Icon,
+  icon,
+  color,
   label,
   value,
   hint,
-  tone,
   href,
 }: {
   icon: React.ComponentType<{ className?: string }>;
+  color: TileColor;
   label: string;
   value: React.ReactNode;
   hint?: string;
-  tone?: Tone;
   href?: string;
 }) {
   const body = (
-    <Card className="h-full gap-2 py-5 transition-colors hover:bg-accent/30">
-      <CardHeader className="px-5">
-        <CardDescription className="flex items-center gap-2">
-          <Icon className="size-4" /> {label}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-1 px-5">
-        {tone ? (
-          <StatusBadge tone={tone} className="px-2.5 py-1 text-base">
-            {value}
-          </StatusBadge>
-        ) : (
-          <p className="text-3xl font-semibold tabular-nums">{value}</p>
-        )}
+    <Card className={cn("h-full gap-3 py-4", href && "transition-colors hover:bg-accent/40")}>
+      <CardContent className="space-y-3 px-4">
+        <div className="flex items-center gap-2.5 text-sm font-medium text-muted-foreground">
+          <IconTile icon={icon} color={color} size="md" /> {label}
+        </div>
+        <p className="text-3xl font-bold tracking-tight tabular-nums">{value}</p>
         {hint ? (
           <p className="text-xs text-muted-foreground" suppressHydrationWarning>
             {hint}
@@ -253,5 +244,11 @@ function StatCard({
       </CardContent>
     </Card>
   );
-  return href ? <Link href={href}>{body}</Link> : body;
+  return href ? (
+    <Link href={href} className="rounded-xl">
+      {body}
+    </Link>
+  ) : (
+    body
+  );
 }
